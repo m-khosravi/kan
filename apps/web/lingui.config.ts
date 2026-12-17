@@ -13,6 +13,7 @@ export default defineConfig({
     "ru",
     "pl",
     "pt-BR",
+    "tr",
     "fa",
   ],
   sourceLocale: "en",

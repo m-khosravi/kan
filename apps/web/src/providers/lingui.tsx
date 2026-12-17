@@ -40,7 +40,9 @@ function detectBrowserLocale(availableLocales: readonly Locale[]): Locale {
     return defaultLocale;
   }
 
-  const browserLanguages = navigator.languages || [navigator.language];
+  // Older webviews leave navigator.languages undefined
+  const browserLanguages = (navigator.languages as
+    readonly string[] | undefined) ?? [navigator.language];
 
   return (
     matchBrowserLocale(browserLanguages, availableLocales) ?? defaultLocale
@@ -57,7 +59,9 @@ export function LinguiProviderWrapper({
   initializeI18n();
 
   useEffect(() => {
-    const savedLocale = localStorage.getItem("locale") as Locale;
+    const stored = localStorage.getItem("locale");
+    // Older versions saved pt-BR as "ptbr"
+    const savedLocale = (stored === "ptbr" ? "pt-BR" : stored) as Locale | null;
 
     if (savedLocale && locales.includes(savedLocale)) {
       setLocale(savedLocale);

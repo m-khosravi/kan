@@ -1,5 +1,4 @@
 import type { Config } from "tailwindcss";
-import { fontFamily } from "tailwindcss/defaultTheme";
 
 import baseConfig from "@kan/tailwind-config/web";
 
@@ -11,13 +10,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          "var(--font-sans)",
-          "var(--font-geist-sans)",
-          ...fontFamily.sans,
-        ],
-        vazirmatn: ["var(--font-vazirmatn)", ...fontFamily.sans],
-        mono: fontFamily.mono,
+        sans: ["var(--font-sans)", "var(--font-jakarta)"],
+        vazirmatn: ["var(--font-vazirmatn)"],
       },
     },
   },

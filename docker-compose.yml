@@ -9,7 +9,7 @@ services:
       dockerfile: ./apps/web/Dockerfile
       target: migrate
     environment:
-      - POSTGRES_URL=${POSTGRES_URL}
+      - POSTGRES_URL=${POSTGRES_URL:-postgresql://kan:${POSTGRES_PASSWORD}@postgres:5432/kan_db}
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,10 +32,16 @@ services:
       # Required environment variables
       - NEXT_PUBLIC_BASE_URL=${NEXT_PUBLIC_BASE_URL}
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
-      - POSTGRES_URL=${POSTGRES_URL}
+      - POSTGRES_URL=${POSTGRES_URL:-postgresql://kan:${POSTGRES_PASSWORD}@postgres:5432/kan_db}
 
       # Redis (optional - for rate limiting)
       - REDIS_URL=${REDIS_URL}
+      - RATE_LIMIT_IP_HEADER=${RATE_LIMIT_IP_HEADER}
+      - DISABLE_REALTIME_UPDATES=${DISABLE_REALTIME_UPDATES}
+      - WEBHOOK_ALLOW_PRIVATE_IPS=${WEBHOOK_ALLOW_PRIVATE_IPS}
+
+      # Internal URL for reaching the API (optional - defaults to NEXT_PUBLIC_API_BASE_URL)
+      - KAN_API_URL=${KAN_API_URL}
 
       # Logging (optional - debug, info, warn, error; defaults to debug in dev, info in prod)
       - LOG_LEVEL=${LOG_LEVEL}
@@ -90,6 +96,8 @@ services:
       - OIDC_DISCOVERY_URL=${OIDC_DISCOVERY_URL}
 
       - BETTER_AUTH_COOKIE_DOMAIN=${BETTER_AUTH_COOKIE_DOMAIN}
+
+      - BETTER_AUTH_COOKIE_PREFIX=${BETTER_AUTH_COOKIE_PREFIX:-kan}
 
       # OAuth providers (optional)
       - BETTER_AUTH_TRUSTED_ORIGINS=${BETTER_AUTH_TRUSTED_ORIGINS}

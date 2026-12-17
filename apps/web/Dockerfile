@@ -26,12 +26,24 @@ RUN apk update && \
 # ============================================
 # Stage 2: Prune the monorepo
 # ============================================
+# Scoped to web alone: apps/api gets its own prune/deps pair below so its
+# image doesn't carry web's node_modules (Next.js, Tiptap, Stripe UI, etc).
 FROM alpine AS pruner
 
 WORKDIR /app
 COPY . .
 
-RUN turbo prune --scope=@kan/web --scope=@kan/api-server --scope=@kan/db --docker
+RUN turbo prune --scope=@kan/web --scope=@kan/db --docker
+
+# ============================================
+# Stage 2b: Prune the monorepo for the api image
+# ============================================
+FROM alpine AS pruner-api
+
+WORKDIR /app
+COPY . .
+
+RUN turbo prune --scope=@kan/api --scope=@kan/db --docker
 
 # ============================================
 # Stage 3: Install dependencies
@@ -46,6 +58,32 @@ COPY --from=pruner /app/out/json/ .
 ENV CI=true
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile
+
+# ============================================
+# Stage 3b: Install dependencies for the api build
+# ============================================
+FROM alpine AS deps-api
+WORKDIR /app
+
+COPY --from=pruner-api /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
+COPY --from=pruner-api /app/out/pnpm-workspace.yaml ./pnpm-workspace.yaml
+COPY --from=pruner-api /app/out/json/ .
+
+ENV CI=true
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm install --frozen-lockfile
+
+# ============================================
+# Stage 3c: Bundle the api into one file
+# ============================================
+# Plain JS, so it's built once on the build platform and runs on any arch.
+FROM alpine AS builder-api
+WORKDIR /app
+
+COPY --from=deps-api /app/ ./
+COPY --from=pruner-api /app/out/full/ .
+
+RUN cd apps/api && node build.mjs
 
 # ============================================
 # Stage 4: Build the web application
@@ -64,8 +102,16 @@ COPY --from=pruner /app/out/full/ .
 ENV NEXT_PUBLIC_USE_STANDALONE_OUTPUT=true
 ENV CI=true
 
+# Optional: with the posthog_api_key secret, the build uploads source maps to
+# PostHog. A secret mount keeps the key out of the image and its layers.
+ARG POSTHOG_PROJECT_ID=""
+ARG POSTHOG_HOST=""
+
 RUN --mount=type=cache,id=next-cache,target=/app/apps/web/.next/cache,sharing=locked \
     --mount=type=cache,id=turbo-cache,target=/app/.turbo,sharing=locked \
+    --mount=type=secret,id=posthog_api_key,required=false \
+    POSTHOG_PERSONAL_API_KEY="$(cat /run/secrets/posthog_api_key 2>/dev/null)" \
+    POSTHOG_PROJECT_ID="$POSTHOG_PROJECT_ID" POSTHOG_HOST="$POSTHOG_HOST" \
     NEXT_PUBLIC_APP_VERSION="$APP_VERSION" pnpm build --filter=@kan/web
 
 # ============================================
@@ -130,24 +176,34 @@ EXPOSE 3000
 CMD ["bootstrap.cjs"]
 
 # ============================================
-# Stage 7: Production api image
+# Stage 7: Production api image (distroless)
 # ============================================
-# ponytail: runs TS source through the same swc-node loader as `pnpm dev`/`pnpm
-# start` instead of a precompiled dist/ — apps/api's own tsc build is a
-# type-check-only no-op (see apps/api/package.json), since the workspace's
-# other packages aren't written for strict Node16 module resolution. A real
-# bundled build is a later optimization, not a correctness requirement.
-FROM alpine AS api
+FROM ${DISTROLESS_NODE_IMAGE} AS api
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV API_PORT=4000
 
-COPY --chown=node:node --from=deps /app/ ./
-COPY --chown=node:node --from=pruner /app/out/full/ .
+COPY --chown=1000:1000 --from=builder-api /app/apps/api/dist/ ./
+# For RUN_MIGRATIONS=true, which the API runs at startup.
+COPY --chown=1000:1000 packages/db/migrations/ ./migrations/
+ENV KAN_MIGRATIONS_FOLDER=/app/migrations
 
-USER node
-WORKDIR /app/apps/api
+USER 1000:1000
 
 EXPOSE 4000
-CMD ["node", "--import", "@swc-node/register/esm-register", "src/main.ts"]
+# Source maps double the API's memory; set NODE_OPTIONS=--enable-source-maps to debug.
+CMD ["main.mjs"]
+
+# ============================================
+# Stage 8: All-in-one image (web and api in one container)
+# ============================================
+# Published as ghcr.io/kanbn/kan so single-container installs keep working:
+# bootstrap.cjs starts the API itself when KAN_API_URL is unset.
+FROM web AS aio
+
+ENV KAN_EMBEDDED_API=/app/api/main.mjs
+# Copied in by the web stage for RUN_MIGRATIONS=true.
+ENV KAN_MIGRATIONS_FOLDER=/app/migrate/migrations
+
+COPY --chown=1000:1000 --from=builder-api /app/apps/api/dist/ ./api/
